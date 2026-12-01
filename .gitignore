@@ -1,0 +1,9 @@
+.env
+.env.local
+*.tmp.html
+node_modules/
+.next/
+data/
+*.log
+artifacts/
+test-results/

@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: an-nhien-care
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 24.13.0
+      - key: DATA_DIR
+        value: /var/data
+      - key: AUTH_REQUIRED
+        value: "false"
+      - key: SKYTRUONG_API_KEY
+        sync: false
+      - key: SKYTRUONG_CHAT_MODEL
+        value: gpt-6.2-sol
+    disk:
+      name: care-history
+      mountPath: /var/data
+      sizeGB: 1
