@@ -1,3 +1,4 @@
+import { testFamily } from './test-session.mjs';
 import { chromium, request } from '@playwright/test';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -25,10 +26,12 @@ async function fixture(title, lines) {
  const image = await fixturePage.screenshot(); await fixturePage.close(); return 'data:image/png;base64,' + image.toString('base64');
 }
 try {
- await check('Mở app và API không cần đăng nhập', async () => {
-  const auth = await json(await http.get('/api/auth')); assert.equal(auth.authenticated, true); assert.equal(auth.loginRequired, false);
+ await testFamily(http,base);
+ await page.context().addCookies((await http.storageState()).cookies);
+ await check('Phiên tài khoản gia đình và mở app sau đăng nhập', async () => {
+  const auth = await json(await http.get('/api/auth')); assert.equal(auth.authenticated, true); assert.equal(auth.loginRequired, true);
   await json(await http.get('/api/state')); await page.goto(base); await page.locator('#app-shell').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#login-screen').isVisible(), false); assert.equal(await page.locator('#logout').isVisible(), false);
+  assert.equal(await page.locator('#login-screen').isVisible(), false); assert.equal(await page.locator('#logout').isVisible(), true);
  });
  await check('Chặn Origin lạ, tệp bí mật và dữ liệu không hợp lệ', async () => {
   assert.equal((await http.post('/api/threads', { headers: { Origin: 'https://invalid.example' }, data: { mode: 'companion' } })).status(), 403);

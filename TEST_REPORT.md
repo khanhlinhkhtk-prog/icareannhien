@@ -1,5 +1,7 @@
 # Kết quả kiểm thử — 01/12/2026
 
+Đây là báo cáo giai đoạn trước khi có tài khoản gia đình. Bản cập nhật hiện tại dùng tài khoản/mã gia đình và phân quyền; xem `FAMILY_TEST_REPORT.md`.
+
 Bản được kiểm thử: web/PWA An Nhiên chạy local bằng Node 24, mặc định không cần đăng nhập. Các dữ liệu thuốc/xét nghiệm dùng trong test là giả lập; không có dữ liệu bệnh nhân thật.
 
 | Nhóm | Kết quả | Bằng chứng/phạm vi |

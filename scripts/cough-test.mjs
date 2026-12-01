@@ -1,3 +1,4 @@
+import { testFamily } from './test-session.mjs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 const base = process.env.TEST_URL || 'http://localhost:3218';
@@ -23,6 +24,7 @@ await page.routeWebSocket('wss://api.skytruong.com/**',socket => {
  });
 });
 try {
+ await testFamily(context,base);
  await page.goto(base+'/#companion');await page.locator('#app-shell').waitFor({state:'visible'});await page.locator('#tool-tab-details').click();await page.locator('#voice-select').selectOption('test-voice');
  await page.locator('#cough-start').click();await page.locator('#toast').filter({hasText:'đồng ý'}).waitFor();assert.equal(threadIds.length,0);
  await page.locator('#record-consent').check();await page.locator('#cough-start').click();await page.locator('#voice-active-controls').waitFor({state:'visible'});await page.locator('#voice-status').filter({hasText:'Đã nhận một đoạn'}).waitFor();

@@ -1,3 +1,4 @@
+import { testFamily } from './test-session.mjs';
 import { chromium } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -31,9 +32,8 @@ await page.routeWebSocket('wss://api.skytruong.com/**', socket => {
  });
 });
 try {
- const auth = await context.request.get(base + '/api/auth').then(r => r.json());
+ await testFamily(context,base);
  await page.goto(base);
- if (auth.loginRequired) { const password = process.env.APP_PASSWORD || readFileSync('data/local-password.txt', 'utf8').trim(); await page.locator('#password').fill(password); await page.locator('#login-form button[type=submit]').click(); }
  await page.locator('#app-shell').waitFor({ state: 'visible' });
  await page.locator('.main-nav [data-page=companion]').click(); await page.locator('#voice-select').selectOption('test-voice');
  await page.locator('#record-consent').check(); await page.locator('#voice-start').click();

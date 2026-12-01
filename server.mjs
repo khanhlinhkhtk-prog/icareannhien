@@ -2,9 +2,10 @@ import express from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { installFamily, visibleSql } from './family.mjs';
 
 const app = express();
 const port = Number(process.env.PORT || 3218);
@@ -21,16 +22,6 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 `);
 const id = () => randomBytes(16).toString('hex');
 const now = () => new Date().toISOString();
-const hash = value => createHash('sha256').update(value).digest();
-const authRequired = process.env.AUTH_REQUIRED === 'true';
-let password = process.env.APP_PASSWORD;
-if (authRequired && !password && production) throw new Error('APP_PASSWORD is required when AUTH_REQUIRED=true');
-if (authRequired && !password) {
- const file = join(dataDir, 'local-password.txt');
- if (!existsSync(file)) writeFileSync(file, randomBytes(9).toString('base64url'), { mode: 0o600 });
- password = readFileSync(file, 'utf8').trim();
- console.log('Local login password is saved in data/local-password.txt');
-}
 const base = (process.env.SKYTRUONG_BASE_URL || 'https://api.skytruong.com/v1').replace(/\/$/, '');
 if (new URL(base).origin !== 'https://api.skytruong.com') throw new Error('Unexpected API origin');
 const model = process.env.SKYTRUONG_CHAT_MODEL || 'gpt-6.2-sol';
@@ -56,48 +47,36 @@ app.use('/api', (req, res, next) => {
  next();
 });
 app.use(express.json({ limit: '24mb' }));
+app.use('/api',(req,res,next)=>{if(['POST','PATCH','PUT'].includes(req.method)&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)))return res.status(400).json({error:'Dữ liệu yêu cầu không hợp lệ.'});next();});
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
-function authorized(req) {
- const token = req.headers.cookie?.split(';').map(s => s.trim()).find(s => s.startsWith('care_session='))?.slice(13);
- return token && /^[a-f0-9]{64}$/.test(token) && db.prepare('SELECT token FROM sessions WHERE token = ? AND expires > ?').get(hash(token).toString('hex'), Date.now());
-}
-app.get('/api/auth', (req, res) => res.json({ authenticated: !authRequired || Boolean(authorized(req)), loginRequired: authRequired }));
-app.post('/api/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Thử đăng nhập quá nhiều lần. Vui lòng chờ 15 phút.' } }), (req, res) => {
- if (!authRequired) return res.json({ ok: true });
- if (typeof req.body.password !== 'string' || !timingSafeEqual(hash(req.body.password), hash(password))) return res.status(401).json({ error: 'Mật khẩu chưa đúng.' });
- const token = randomBytes(32).toString('hex');
- db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now());
- db.prepare('INSERT INTO sessions VALUES (?, ?)').run(hash(token).toString('hex'), Date.now() + 7 * 86400000);
- res.cookie('care_session', token, { httpOnly: true, secure: production, sameSite: 'strict', maxAge: 7 * 86400000, path: '/' });
- res.json({ ok: true });
-});
-app.use('/api', (req, res, next) => !authRequired || authorized(req) ? next() : res.status(401).json({ error: 'Vui lòng đăng nhập để tiếp tục.' }));
-app.post('/api/logout', (req, res) => {
- const token = req.headers.cookie?.split(';').map(s => s.trim()).find(s => s.startsWith('care_session='))?.slice(13);
- if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(hash(token).toString('hex'));
- res.clearCookie('care_session', { path: '/' }).json({ ok: true });
-});
-const requireThread = (threadId, res) => {
- const row = typeof threadId === 'string' && db.prepare('SELECT * FROM threads WHERE id = ?').get(threadId);
- if (!row) res.status(404).json({ error: 'Không tìm thấy cuộc trò chuyện.' });
- return row;
+installFamily(app, db, production);
+const requireThread = (threadId, res, write = false) => {
+ const row = typeof threadId === 'string' && db.prepare('SELECT t.*,m.name AS member_name FROM threads t LEFT JOIN members m ON m.id=t.member_id WHERE t.id=?').get(threadId);
+ const member=res.locals.member;
+ if (!row || row.family_id!==member.family_id || (row.member_id!==member.id && (!['owner','admin'].includes(member.role) || !row.shared))) {
+  res.status(404).json({error:'Không tìm thấy cuộc trò chuyện.'}); return null;
+ }
+ if(write && row.member_id!==member.id){res.status(403).json({error:'Bạn chỉ có thể xem thông tin được chia sẻ. Hãy bắt đầu cuộc trò chuyện của riêng mình.'});return null;}
+ return {...row,editable:row.member_id===member.id};
 };
 function addMessage(threadId, role, text, sources = []) {
  const message = { id: id(), thread_id: threadId, role, text, sources, created: now() };
  db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)').run(message.id, threadId, role, text, JSON.stringify(sources), message.created);
  return message;
 }
-app.get('/api/state', (_req, res) => {
- const threads = db.prepare('SELECT t.*, (SELECT MAX(created) FROM messages WHERE thread_id=t.id) AS updated FROM threads t ORDER BY COALESCE(updated,t.created) DESC').all();
- const meals = db.prepare('SELECT * FROM meals ORDER BY date DESC, created DESC LIMIT 100').all();
- res.json({ threads, meals });
+app.get('/api/state', (req, res) => {
+ const access=visibleSql(req.member);
+ const threads=db.prepare(`SELECT t.*,m.name AS member_name,(t.member_id=?) AS editable,(SELECT MAX(created) FROM messages WHERE thread_id=t.id) AS updated FROM threads t JOIN members m ON m.id=t.member_id WHERE ${access.sql} ORDER BY COALESCE(updated,t.created) DESC`).all(req.member.id,...access.args);
+ const meals=db.prepare(`SELECT meals.*,m.name AS member_name,t.member_id FROM meals JOIN threads t ON t.id=meals.thread_id JOIN members m ON m.id=t.member_id WHERE ${access.sql} ORDER BY meals.date DESC,meals.created DESC LIMIT 100`).all(...access.args);
+ res.json({threads,meals});
 });
 app.post('/api/threads', (req, res) => {
  const { mode } = req.body;
  if (!modes.has(mode)) return res.status(400).json({ error: 'Chức năng không hợp lệ.' });
  const titles = { meals: 'Bữa ăn mới', companion: 'Một cuộc trò chuyện mới', medicine: 'Tra cứu mới' };
- const thread = { id: id(), mode, title: titles[mode], created: now() };
- db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?)').run(thread.id, mode, thread.title, thread.created);
+ if(req.body.shared!==undefined&&typeof req.body.shared!=='boolean')return res.status(400).json({error:'Lựa chọn chia sẻ không hợp lệ.'});
+ const thread = { id:id(),mode,title:titles[mode],created:now(),family_id:req.member.family_id,member_id:req.member.id,member_name:req.member.name,shared:req.body.shared===undefined?(mode==='companion'?0:1):(req.body.shared?1:0),editable:true };
+ db.prepare('INSERT INTO threads (id,mode,title,created,family_id,member_id,shared) VALUES (?,?,?,?,?,?,?)').run(thread.id,mode,thread.title,thread.created,thread.family_id,thread.member_id,thread.shared);
  res.status(201).json(thread);
 });
 app.get('/api/threads/:id', (req, res) => {
@@ -107,8 +86,14 @@ app.get('/api/threads/:id', (req, res) => {
  const meal = db.prepare('SELECT * FROM meals WHERE thread_id=?').get(thread.id) || null;
  res.json({ thread, messages, files, meal });
 });
+app.patch('/api/threads/:id', (req,res)=>{
+ const thread=requireThread(req.params.id,res,true);if(!thread)return;
+ if(typeof req.body.shared!=='boolean')return res.status(400).json({error:'Lựa chọn chia sẻ không hợp lệ.'});
+ db.prepare('UPDATE threads SET shared=? WHERE id=?').run(req.body.shared?1:0,thread.id);
+ res.json({...thread,shared:req.body.shared?1:0});
+});
 app.delete('/api/threads/:id', (req, res) => {
- const thread = requireThread(req.params.id, res); if (!thread) return;
+ const thread = requireThread(req.params.id, res, true); if (!thread) return;
  for (const file of db.prepare('SELECT id FROM files WHERE thread_id=?').all(thread.id)) {
   try { unlinkSync(join(dataDir, 'uploads', file.id)); } catch {}
  }
@@ -125,12 +110,13 @@ function saveFile(threadId, messageId, name, mime, bytes, speaker = null) {
 app.get('/api/files/:id', (req, res) => {
  const file = db.prepare('SELECT * FROM files WHERE id=?').get(req.params.id);
  if (!file) return res.status(404).json({ error: 'Không tìm thấy tệp.' });
+ if (!requireThread(file.thread_id,res)) return;
  res.set({ 'Content-Type': file.mime, 'Content-Disposition': `inline; filename="${file.id}"`, 'X-Content-Type-Options': 'nosniff' });
  res.sendFile(join(dataDir, 'uploads', file.id));
 });
 app.post('/api/recordings', (req, res) => {
  const { threadId, audio, mime, speaker } = req.body;
- if (!requireThread(threadId, res)) return;
+ if (!requireThread(threadId, res, true)) return;
  if (typeof mime !== 'string' || !/^audio\/(?:webm|mp4|ogg|wav)(?:;\s*codecs=[A-Za-z0-9., _-]+)?$/.test(mime) || !['user', 'assistant', 'cough'].includes(speaker) || typeof audio !== 'string' || audio.length > 16000000 || !/^[A-Za-z0-9+/=]+$/.test(audio)) return res.status(400).json({ error: 'Bản ghi không hợp lệ hoặc quá lớn.' });
  const bytes = Buffer.from(audio, 'base64');
  if (!bytes.length) return res.status(400).json({ error: 'Bản ghi rỗng.' });
@@ -139,13 +125,16 @@ app.post('/api/recordings', (req, res) => {
 });
 app.post('/api/transcripts', (req, res) => {
  const { threadId, role, text } = req.body;
- if (!requireThread(threadId, res)) return;
+ if (!requireThread(threadId, res, true)) return;
  if (!['user', 'assistant'].includes(role) || typeof text !== 'string' || !text.trim() || text.length > 16000) return res.status(400).json({ error: 'Nội dung không hợp lệ.' });
  res.status(201).json(addMessage(threadId, role, text.trim()));
 });
 app.patch('/api/meals/:id', (req, res) => {
  const { portion } = req.body;
  if (![null, 0, 0.25, 0.5, 0.75, 1].includes(portion)) return res.status(400).json({ error: 'Mức ăn không hợp lệ.' });
+ const meal=db.prepare('SELECT thread_id FROM meals WHERE id=?').get(req.params.id);
+ if(!meal)return res.status(404).json({error:'Không tìm thấy bữa ăn.'});
+ if(!requireThread(meal.thread_id,res,true))return;
  const r = db.prepare('UPDATE meals SET portion=? WHERE id=?').run(portion, req.params.id);
  if (!r.changes) return res.status(404).json({ error: 'Không tìm thấy bữa ăn.' });
  res.json({ ok: true });
@@ -177,12 +166,12 @@ async function upstream(path, body, key = apiKey) {
 const busyThreads = new Set();
 app.post('/api/chat', rateLimit({ windowMs: 60000, limit: 15, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Bạn gửi hơi nhanh. Vui lòng chờ một chút.' } }), async (req, res) => {
  const { threadId, text = '', images = [], meal } = req.body;
- const thread = requireThread(threadId, res); if (!thread) return;
+ const thread = requireThread(threadId, res, true); if (!thread) return;
  if (typeof text !== 'string' || text.length > 10000 || !Array.isArray(images) || images.length > 4 || (!text.trim() && !images.length)) return res.status(400).json({ error: 'Nhập nội dung hoặc chọn tối đa 4 ảnh.' });
  if (busyThreads.has(threadId)) return res.status(409).json({ error: 'Đang xử lý câu hỏi trước trong cuộc trò chuyện này.' });
  const parsedImages = [];
  for (const img of images) {
-  if (typeof img.data !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img.data) || img.data.length > 7000000) return res.status(400).json({ error: 'Ảnh cần là JPEG, PNG hoặc WebP, tối đa 5 MB mỗi ảnh.' });
+  if (!img || typeof img.data !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img.data) || img.data.length > 7000000) return res.status(400).json({ error: 'Ảnh cần là JPEG, PNG hoặc WebP, tối đa 5 MB mỗi ảnh.' });
   const [header, encoded] = img.data.split(',');
   const bytes = Buffer.from(encoded, 'base64');
   const mime = header.slice(5, header.indexOf(';'));
@@ -208,7 +197,7 @@ app.post('/api/chat', rateLimit({ windowMs: 60000, limit: 15, standardHeaders: '
    return { role: m.role, content };
   });
   let context = '';
-  if (thread.mode === 'meals') context = '\nNhật ký bữa ăn được người dùng ghi nhận (portion null nghĩa là chưa xác nhận): ' + JSON.stringify(db.prepare('SELECT label,date,portion FROM meals ORDER BY date DESC LIMIT 14').all());
+  if (thread.mode === 'meals') context = '\nNhật ký bữa ăn được người dùng ghi nhận (portion null nghĩa là chưa xác nhận): ' + JSON.stringify(db.prepare('SELECT meals.label,meals.date,meals.portion FROM meals JOIN threads t ON t.id=meals.thread_id WHERE t.family_id=? AND t.member_id=? ORDER BY meals.date DESC LIMIT 14').all(req.member.family_id,req.member.id));
   const result = await upstream('/responses', {
    model, store: false, instructions: medicalRules + '\n' + prompts[thread.mode] + context,
    input, max_output_tokens: thread.mode === 'medicine' ? 3200 : 1800,
@@ -244,7 +233,7 @@ app.get('/api/voice/options', async (_req, res) => {
 });
 app.post('/api/voice/session', rateLimit({ windowMs: 60000, limit: 8, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Vui lòng chờ trước khi mở thêm phiên voice.' } }), async (req, res) => {
  const { threadId, voice, cough = false } = req.body;
- const thread = requireThread(threadId, res); if (!thread) return;
+ const thread = requireThread(threadId, res, true); if (!thread) return;
  if (thread.mode !== 'companion' || typeof voice !== 'string' || !voice.trim() || voice.length > 100) return res.status(400).json({ error: 'Chọn ID giọng hợp lệ từ danh sách SkyTruong.' });
  const history = db.prepare('SELECT role,text FROM messages WHERE thread_id=? ORDER BY created DESC,rowid DESC LIMIT 8').all(threadId).reverse();
  const context = history.map(m => `${m.role}: ${m.text}`).join('\n').slice(-1600);

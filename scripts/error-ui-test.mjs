@@ -1,3 +1,4 @@
+import { testFamily } from './test-session.mjs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 const base = process.env.TEST_URL || 'http://localhost:3218';
@@ -6,6 +7,7 @@ const context = await browser.newContext({viewport:{width:1280,height:900}});con
 await page.route('**/api/chat',route=>route.abort('failed'));
 page.on('response',async response=>{if(response.url().endsWith('/api/threads')&&response.request().method()==='POST'&&response.status()===201){threads.push((await response.json()).id);}});
 try{
+ await testFamily(context,base);
  await page.goto(base+'/#meals');await page.locator('#app-shell').waitFor({state:'visible'});
  await page.locator('#image-input').setInputFiles(['anh1.jpg','anh1.jpg','anh1.jpg','anh1.jpg','anh1.jpg']);await page.locator('#toast').filter({hasText:'tối đa 4 ảnh'}).waitFor();assert.equal(await page.locator('.preview-image').count(),0);
  await page.locator('#image-input').setInputFiles('anh1.jpg');await page.locator('.preview-image').waitFor();await page.locator('#chat-input').fill('Kiểm tra gửi thất bại, cần giữ ảnh và tin nhắn để thử lại.');await page.locator('#send-button').click();

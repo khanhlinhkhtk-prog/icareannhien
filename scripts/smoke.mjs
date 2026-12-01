@@ -1,3 +1,4 @@
+import { testFamily } from './test-session.mjs';
 import { chromium } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -12,10 +13,9 @@ const createdThreads = [];
 page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 try {
- const auth = await context.request.get(base + '/api/auth').then(r => r.json());
- const initial = await context.request.get(base + '/api/state'); assert.equal(initial.status(), auth.loginRequired ? 401 : 200);
+ assert.equal((await context.request.get(base+'/api/state')).status(),401);
+ await testFamily(context,base);
  await page.goto(base);
- if (auth.loginRequired) { const password = process.env.APP_PASSWORD || readFileSync('data/local-password.txt', 'utf8').trim(); await page.locator('#password').fill(password); await page.locator('#login-form button[type=submit]').click(); }
  await page.locator('#app-shell').waitFor({ state: 'visible' });
  await page.screenshot({ path: 'artifacts/desktop-home.png', fullPage: true });
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

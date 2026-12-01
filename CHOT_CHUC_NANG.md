@@ -46,7 +46,7 @@
 - Tài liệu khẳng định legacy Realtime key cần thêm `tts_api_key`; phù hợp lỗi `tts_key_required` đã nhận. Voice Chat key thì bỏ trường này.
 
 ## Triển khai được người dùng yêu cầu
-- Cập nhật mới nhất: tạm thời không cần đăng nhập. Mặc định `AUTH_REQUIRED=false`, mở app dùng ngay và ẩn Đăng xuất. Có thể bật lại bằng `AUTH_REQUIRED=true` cùng `APP_PASSWORD`. Khi chưa bật đăng nhập, mọi người truy cập cùng URL dùng chung lịch sử.
+- Giai đoạn trước: tạm thời bỏ đăng nhập để thử app. Phương án này đã được thay bằng tài khoản + room gia đình ở bản cập nhật 02/12/2026 bên dưới.
 - Là web và app cài từ trình duyệt: triển khai PWA, không phải bản APK/native.
 - Nền tảng deploy đã chọn: Render, sau khi push GitHub; chưa push hoặc deploy khi đang xây dựng bản local.
 - Đã xây ba mục: Bữa ăn; Bạn đồng hành (tâm sự, luyện trí nhớ, voice, thử nhận xét tiếng ho); Thuốc & xét nghiệm.
@@ -57,3 +57,12 @@
 - Đã kiểm tra thật: đăng nhập, chat ảnh, lưu bữa ăn, reload lịch sử, research có nguồn, kiểm tra Origin, manifest/icons/service worker, offline shell và bố cục mobile/desktop.
 - Đã kiểm tra bằng provider mô phỏng: audio mic → transcript/giọng AI → lưu hai chiều → reload và phát lại. Chưa kiểm chứng phân tích ho hay biomarker y khoa.
 - Đã kiểm thử mở rộng theo yêu cầu "test hết": xem `TEST_REPORT.md`. API ảnh đơn thuốc/xét nghiệm và research thật đã qua; luồng lỗi mạng, tiếng ho không có VAD, UI 5 kích thước và restart production đã qua. Voice thật lần cuối trả `scope_denied`; đây là phần còn bị chặn bởi quyền khóa.
+
+## Tài khoản và room gia đình — 02/12/2026
+- Người dùng đã yêu cầu triển khai: người tạo đăng ký tài khoản, tạo gia đình và là chủ có quyền cao nhất; người thân dùng mã gia đình + đặt tên.
+- Màn hình mở đầu có Tạo gia đình, Nhập mã gia đình, Đăng nhập. Email/mật khẩu dành cho chủ gia đình; thành viên qua mã được lưu phiên trên thiết bị.
+- Chủ duyệt lần đầu, đổi mã mời/tên gia đình, giao/gỡ quyền người quản lý, xóa thành viên. Người quản lý không được thay quyền chủ hoặc tự nâng quyền.
+- Dữ liệu gắn gia đình và thành viên. Người quản lý xem nhật ký được chia sẻ theo người; không xem tâm sự riêng tư và không sửa dữ liệu thay thành viên.
+- Bữa ăn/thuốc mặc định chia sẻ; mục đồng hành/voice mặc định riêng tư, có checkbox chia sẻ theo cuộc trò chuyện.
+- Xóa thành viên thu hồi phiên; đổi mã vô hiệu hóa mã cũ. Không có email xác minh/khôi phục mật khẩu ở bản này.
+- Dữ liệu cũ không có chủ sở hữu vẫn giữ trong DB nhưng không tự gán cho gia đình đầu tiên.

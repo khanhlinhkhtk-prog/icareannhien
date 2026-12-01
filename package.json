@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env.local server.mjs",
-    "check": "node --check server.mjs && node --check public/app.js && node --check public/skytruong-voice-client.js && node --check public/audio-capture.js && node --check public/sw.js",
+    "check": "node --check server.mjs && node --check family.mjs && node --check public/app.js && node --check public/skytruong-voice-client.js && node --check public/audio-capture.js && node --check public/sw.js",
     "test:smoke": "node scripts/smoke.mjs",
     "test:voice": "node scripts/voice-smoke.mjs",
-    "test": "npm run check && node scripts/production-test.mjs && node scripts/smoke.mjs && node scripts/voice-smoke.mjs && node scripts/cough-test.mjs && node scripts/error-ui-test.mjs && node scripts/system-test.mjs"
+    "test": "npm run check && node scripts/run-tests.mjs",
+    "test:family": "node scripts/family-test.mjs"
   },
   "engines": {
     "node": ">=24"
